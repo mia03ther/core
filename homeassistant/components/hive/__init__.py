@@ -7,13 +7,18 @@ from typing import Any, Concatenate
 from aiohttp.web_exceptions import HTTPException
 from apyhiveapi import Auth, Hive
 from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
     HiveInvalidDeviceAuthentication,
     HiveReauthRequired,
 )
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers import (
     aiohttp_client,
     config_validation as cv,
@@ -102,7 +107,21 @@ def refresh_system[_HiveEntityT: HiveEntity, **_P](
 
     @wraps(func)
     async def wrapper(self: _HiveEntityT, *args: _P.args, **kwargs: _P.kwargs) -> None:
-        await func(self, *args, **kwargs)
+        try:
+            await func(self, *args, **kwargs)
+        except (
+            HiveApiError,
+            HiveInvalidDeviceAuthentication,
+            HiveReauthRequired,
+        ) as err:
+            # Surface a failed write as a HomeAssistantError so that
+            # continue_on_error can suppress it in scripts and automations
+            # instead of the raw library exception aborting the whole run.
+            # Note: pyhive-integration 1.0.10 (pinned in the manifest) has
+            # no common HiveError base class — these are the library
+            # exceptions that can surface from a write: HiveApiError covers
+            # API failures including HiveAuthError on HTTP 401/403.
+            raise HomeAssistantError(f"Failed to update Hive device: {err}") from err
         async_dispatcher_send(self.hass, DOMAIN)
 
     return wrapper

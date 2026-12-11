@@ -4,6 +4,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from apyhiveapi.helper.hive_exceptions import (
+    HiveApiError,
+    HiveAuthError,
     HiveInvalidDeviceAuthentication,
     HiveReauthRequired,
 )
@@ -11,7 +13,9 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.hive import refresh_system
 from homeassistant.components.hive.const import DOMAIN
+from homeassistant.components.hive.entity import HiveEntity
 from homeassistant.components.hive.services import HiveService
 from homeassistant.components.sensor import (
     SensorEntityCapabilityAttribute,
@@ -20,7 +24,9 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, EntityStateAttribute
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 _ENTRY_DATA = {
     CONF_USERNAME: "user@example.com",
@@ -375,3 +381,75 @@ async def test_battery_sensor_has_measurement_state_class(
         state.attributes[SensorEntityCapabilityAttribute.STATE_CLASS]
         == SensorStateClass.MEASUREMENT
     )
+
+
+class _RefreshSystemTestEntity(HiveEntity):
+    """HiveEntity subclass exposing a refresh_system-wrapped write for tests."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize the test entity."""
+        super().__init__(
+            hass,
+            MockConfigEntry(domain=DOMAIN, data=_ENTRY_DATA),
+            MagicMock(),
+            {
+                "device_id": "hive-test-id",
+                "hiveID": "hive-test-id",
+                "hiveName": "Test",
+                "haName": "Test",
+                "device_name": "Test",
+                "hiveType": "Test",
+                "parentDevice": "hive-test-id",
+                "deviceData": {
+                    "model": "Test",
+                    "version": "1",
+                    "manufacturer": "Hive",
+                },
+            },
+        )
+        self.write_error: Exception | None = None
+
+    @refresh_system
+    async def async_test_write(self) -> None:
+        """Perform a write that fails when write_error is set."""
+        if self.write_error is not None:
+            raise self.write_error
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        pytest.param(HiveAuthError("Token expired or forbidden"), id="auth_error_403"),
+        pytest.param(HiveApiError("API error"), id="api_error"),
+        pytest.param(
+            HiveInvalidDeviceAuthentication("Invalid device authentication"),
+            id="invalid_device_auth",
+        ),
+        pytest.param(HiveReauthRequired("Re-authentication required"), id="reauth"),
+    ],
+)
+async def test_refresh_system_raises_home_assistant_error(
+    hass: HomeAssistant, exception: Exception
+) -> None:
+    """A failed Hive write raises HomeAssistantError, not a library exception.
+
+    HomeAssistantError is what continue_on_error suppresses, so a rejected
+    write (e.g. Hive cloud answering 403) must surface as one instead of
+    the raw apyhiveapi exception aborting the whole script/automation run.
+    """
+    updates: list[None] = []
+    async_dispatcher_connect(hass, DOMAIN, lambda: updates.append(None))
+
+    entity = _RefreshSystemTestEntity(hass)
+    entity.write_error = exception
+
+    with pytest.raises(HomeAssistantError, match="Failed to update Hive device"):
+        await entity.async_test_write()
+
+    # The failed write must not broadcast a state refresh.
+    assert not updates
+
+    # A successful write still broadcasts the refresh.
+    entity.write_error = None
+    await entity.async_test_write()
+    assert len(updates) == 1
