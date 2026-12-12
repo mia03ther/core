@@ -6,7 +6,7 @@ from typing import Any, override
 from jvcprojector import (
     JvcProjector,
     JvcProjectorAuthError,
-    JvcProjectorTimeoutError,
+    JvcProjectorError,
     command as cmd,
 )
 from jvcprojector.projector import DEFAULT_PORT
@@ -44,10 +44,10 @@ class JvcProjectorConfigFlow(ConfigFlow, domain=DOMAIN):
                 mac = await get_mac_address(host, port, password)
             except InvalidHost:
                 errors["base"] = "invalid_host"
-            except JvcProjectorTimeoutError:
-                errors["base"] = "cannot_connect"
             except JvcProjectorAuthError:
                 errors["base"] = "invalid_auth"
+            except (JvcProjectorError, OSError):
+                errors["base"] = "cannot_connect"
             else:
                 await self.async_set_unique_id(format_mac(mac))
                 self._abort_if_unique_id_configured(
@@ -95,10 +95,10 @@ class JvcProjectorConfigFlow(ConfigFlow, domain=DOMAIN):
 
             try:
                 await get_mac_address(host, port, password)
-            except JvcProjectorTimeoutError:
-                errors["base"] = "cannot_connect"
             except JvcProjectorAuthError:
                 errors["base"] = "invalid_auth"
+            except (JvcProjectorError, OSError):
+                errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
                     reauth_entry, data_updates=user_input

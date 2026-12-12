@@ -3,7 +3,11 @@
 from collections.abc import Generator
 from unittest.mock import AsyncMock, patch
 
-from jvcprojector import JvcProjectorAuthError, JvcProjectorTimeoutError
+from jvcprojector import (
+    JvcProjectorAuthError,
+    JvcProjectorError,
+    JvcProjectorTimeoutError,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -58,11 +62,22 @@ async def test_user_config_flow_success(
 
 
 @pytest.mark.parametrize("mock_device", [{"target": TARGET}], indirect=True)
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(JvcProjectorTimeoutError, id="timeout"),
+        pytest.param(JvcProjectorError, id="library_error"),
+        # ENETUNREACH: network not up yet, escapes the library unwrapped
+        pytest.param(OSError(101, "Network is unreachable"), id="os_error"),
+    ],
+)
 async def test_user_config_flow_bad_connect_errors(
-    hass: HomeAssistant, mock_device: AsyncMock
+    hass: HomeAssistant,
+    mock_device: AsyncMock,
+    side_effect: Exception | type[Exception],
 ) -> None:
     """Test errors when connection error occurs."""
-    mock_device.connect.side_effect = JvcProjectorTimeoutError
+    mock_device.connect.side_effect = side_effect
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}
