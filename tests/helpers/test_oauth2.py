@@ -94,8 +94,37 @@ async def test_token_request_passes_headers(
 
     assert result == {"access_token": "at"}
     assert aioclient_mock.mock_calls[0][3] == {
-        "Authorization": "Basic Y2xpZW50OnNlY3JldA=="
+        "Authorization": "Basic Y2xpZW50OnNlY3JldA==",
+        "Accept": "application/json",
     }
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"Accept": "application/vnd.example+json"}, id="canonical"),
+        pytest.param({"accept": "application/vnd.example+json"}, id="lowercase"),
+    ],
+)
+async def test_token_request_keeps_caller_accept_header(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    headers: dict[str, str],
+) -> None:
+    """Test a caller supplied Accept header is not replaced or duplicated."""
+    aioclient_mock.post(TOKEN_URL, json={"access_token": "at"})
+
+    result = await oauth2.async_token_request(
+        hass,
+        TOKEN_URL,
+        {"grant_type": "refresh_token"},
+        domain="test",
+        headers=headers,
+    )
+
+    assert result == {"access_token": "at"}
+    sent_headers = CIMultiDict(aioclient_mock.mock_calls[0][3])
+    assert sent_headers.getall("Accept") == ["application/vnd.example+json"]
 
 
 async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
@@ -116,7 +145,10 @@ async def test_token_request_refuses_redirect(hass: HomeAssistant) -> None:
         )
 
     session.post.assert_awaited_once_with(
-        TOKEN_URL, data={}, headers=None, allow_redirects=False
+        TOKEN_URL,
+        data={},
+        headers=CIMultiDict({"Accept": "application/json"}),
+        allow_redirects=False,
     )
     response.release.assert_called_once()
     assert exc_info.value.status == 307
