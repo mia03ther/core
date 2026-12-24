@@ -736,6 +736,59 @@ async def test_todo_event_handler(
     ]
 
 
+async def test_todo_event_from_other_household_account(
+    hass: HomeAssistant,
+    mock_amazon_devices_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a pushed change under another household account's list ID.
+
+    A shared list has a different ID per household account, so the push
+    arrives under an ID no entity reads. The handler must re-read our own
+    lists, which contain the change.
+    """
+    item_id = "item_1"
+    new_item_id = "item_2"
+    items = {
+        item_id: AmazonListItem(
+            id=item_id,
+            name="Original Task",
+            status=AmazonListItemStatus.ACTIVE,
+            version=1,
+        )
+    }
+    mock_amazon_devices_client.todo_lists = [MOCK_TODO_LIST]
+    mock_amazon_devices_client.get_todo_list_items = AsyncMock(
+        side_effect=lambda list_id: dict(items)
+    )
+
+    await setup_integration(hass, mock_config_entry)
+    todo_event_handler = mock_amazon_devices_client.on_todo_event.append.call_args.args[
+        0
+    ]
+
+    # The other account added an item; reading our list now returns it too.
+    items[new_item_id] = AmazonListItem(
+        id=new_item_id,
+        name="Added by household member",
+        status=AmazonListItemStatus.ACTIVE,
+        version=1,
+    )
+    await todo_event_handler(
+        AmazonListEvent(
+            list_id="other_account_list_id",
+            item_id=new_item_id,
+            type=AmazonListEventType.CREATED,
+            items=items[new_item_id],
+        )
+    )
+
+    assert {item["summary"] for item in await async_get_todo_items(hass)} == {
+        "Original Task",
+        "Added by household member",
+    }
+
+
 @pytest.mark.parametrize(
     ("list_event", "expected_summaries"),
     [

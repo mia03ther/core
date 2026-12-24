@@ -377,6 +377,21 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
 
         self.async_update_listeners()
 
+    async def _refresh_todo_lists_locked(self) -> None:
+        """Re-read every known to-do list. Caller holds the refresh lock."""
+        try:
+            async with alexa_api_call(self):
+                for todo_list in self.api.todo_lists:
+                    self._todo_list_items[todo_list.id] = (
+                        await self.api.get_todo_list_items(todo_list.id)
+                    )
+        except HomeAssistantError as err:
+            # A failed re-read must not lose the pushed event itself; the
+            # next poll or write refresh repairs the cache.
+            LOGGER.warning("Failed to refresh Alexa to-do lists: %s", err)
+        else:
+            self.last_update_success = True
+
     async def todo_event_handler(self, list_event: AmazonListEvent) -> None:
         """Handle changes on To-Do lists.
 
@@ -384,6 +399,13 @@ class AmazonDevicesCoordinator(DataUpdateCoordinator[dict[str, AmazonDevice]]):
         read back is applied on top of that read instead of under it.
         """
         async with self._todo_refresh_lock:
+            if list_event.list_id not in {todo_list.id for todo_list in self.api.todo_lists}:
+                # A shared list has a different ID per household account, so a
+                # change made by another account is pushed under an ID no
+                # entity reads. Re-read our own lists, which contain the
+                # change, instead of only filing the event away.
+                await self._refresh_todo_lists_locked()
+
             if list_event.type == AmazonListEventType.DELETED:
                 self._todo_list_items.get(list_event.list_id, {}).pop(
                     list_event.item_id, None
