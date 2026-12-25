@@ -252,3 +252,29 @@ async def test_unknown_entity_type_skipped(
     state = hass.states.get("sensor.test_my_sensor")
     assert state is not None
     assert state.state == "42"
+
+
+async def test_assist_satellite_wake_words_sent_in_slot_order() -> None:
+    """Test wake words are sent in slot order, not in the order they were set."""
+    entry_data = RuntimeEntryData(
+        "mock-id",
+        "mock-title",
+        Mock(
+            connected_address="mock-client-address",
+            port=1234,
+            noise_psk=None,
+        ),
+        None,
+    )
+    sent: list[list[str]] = []
+    entry_data.async_register_assist_satellite_set_wake_words_callback(sent.append)
+
+    # Slot 2 is set before slot 1
+    entry_data.async_assist_satellite_set_wake_word(1, "hey_ultron")
+    entry_data.async_assist_satellite_set_wake_word(0, "ultron")
+    assert sent[-1] == ["ultron", "hey_ultron"]
+
+    # Clearing and re-setting slot 1 must not move it behind slot 2
+    entry_data.async_assist_satellite_set_wake_word(0, None)
+    entry_data.async_assist_satellite_set_wake_word(0, "okay_nabu")
+    assert sent[-1] == ["okay_nabu", "hey_ultron"]

@@ -758,7 +758,10 @@ class RuntimeEntryData:
         else:
             self.assist_satellite_wake_words.pop(wake_word_index, None)
 
-        wake_word_ids = list(self.assist_satellite_wake_words.values())
+        wake_word_ids = [
+            self.assist_satellite_wake_words[index]
+            for index in sorted(self.assist_satellite_wake_words)
+        ]
 
         for callback_ in self.assist_satellite_set_wake_words_callbacks.copy():
             callback_(wake_word_ids)
