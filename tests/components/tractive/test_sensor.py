@@ -177,3 +177,27 @@ async def test_sensor_without_health_data(
         "sensor.tracker_device_id_123_status",
     ):
         assert hass.states.get(entity_id) is not None
+
+
+async def test_sensor_resting_rate_status_lower(
+    hass: HomeAssistant,
+    mock_tractive_client: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """Test a resting rate status of lower is a valid state."""
+    with patch("homeassistant.components.tractive.PLATFORMS", [Platform.SENSOR]):
+        await init_integration(hass, mock_config_entry)
+
+    mock_tractive_client.set_pet_status(
+        resting_heart_rate_status="lower",
+        resting_respiratory_rate_status="lower",
+    )
+    await hass.async_block_till_done()
+
+    for entity_id in (
+        "sensor.test_pet_resting_heart_rate_status",
+        "sensor.test_pet_resting_respiratory_rate_status",
+    ):
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == "lower"
