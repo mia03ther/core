@@ -1180,6 +1180,9 @@
     "quota_exceeded": {
       "message": "[%key:component::smartthings::config::abort::quota_exceeded%]"
     },
+    "rate_limited": {
+      "message": "SmartThings API rate limit exceeded. Please wait before trying again."
+    },
     "remote_control_status": {
       "message": "Can only be changed when remote control is enabled"
     }

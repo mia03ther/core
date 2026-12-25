@@ -17,6 +17,7 @@ from pysmartthings import (
     SmartThingsConnectionError,
     SmartThingsForbiddenError,
     SmartThingsQuotaExceededError,
+    SmartThingsRateLimitError,
     SmartThingsSinkError,
     Subscription,
 )
@@ -282,6 +283,7 @@ async def test_create_subscription(
             "create_subscription_error",
         ),
         (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
+        (SmartThingsRateLimitError("Rate limit exceeded"), "rate_limited"),
     ],
 )
 async def test_create_subscription_error(
@@ -327,6 +329,7 @@ async def test_create_subscription_error(
             "cannot_connect",
         ),
         (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
+        (SmartThingsRateLimitError("Rate limit exceeded"), "rate_limited"),
     ],
 )
 async def test_initial_fetch_error(
@@ -347,25 +350,88 @@ async def test_initial_fetch_error(
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    ("error", "translation_key"),
+    [
+        (SmartThingsQuotaExceededError("Quota exceeded"), "quota_exceeded"),
+        (SmartThingsRateLimitError("Rate limit exceeded"), "rate_limited"),
+    ],
+)
 async def test_delete_stale_subscription_quota_exceeded(
     hass: HomeAssistant,
     devices: AsyncMock,
     mock_config_entry: MockConfigEntry,
+    error: Exception,
+    translation_key: str,
 ) -> None:
-    """Test retrying setup when deleting the old subscription hits the quota."""
+    """Test retrying setup when deleting the old subscription is rejected."""
     mock_config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         mock_config_entry,
         data={**mock_config_entry.data, CONF_SUBSCRIPTION_ID: "old-id"},
     )
-    devices.delete_subscription.side_effect = SmartThingsQuotaExceededError(
-        "Quota exceeded"
-    )
+    devices.delete_subscription.side_effect = error
 
     await setup_integration(hass, mock_config_entry)
 
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
-    assert mock_config_entry.error_reason_translation_key == "quota_exceeded"
+    assert mock_config_entry.error_reason_translation_key == translation_key
+
+
+@pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])
+@pytest.mark.parametrize(
+    ("error", "translation_key", "retry_after"),
+    [
+        (
+            SmartThingsQuotaExceededError("Quota exceeded"),
+            "quota_exceeded",
+            timedelta(hours=6),
+        ),
+        (
+            SmartThingsRateLimitError("Rate limit exceeded"),
+            "rate_limited",
+            timedelta(minutes=15),
+        ),
+    ],
+)
+async def test_setup_retry_delayed_after_quota_or_rate_limit(
+    hass: HomeAssistant,
+    devices: AsyncMock,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    error: Exception,
+    translation_key: str,
+    retry_after: timedelta,
+) -> None:
+    """Test setup does not retry on the default cadence after a 402/429.
+
+    Retrying every few minutes spends more API calls against an exhausted
+    quota (or keeps the client rate limited), so the next attempt must wait
+    for the delay carried by the setup error.
+    """
+    devices.get_devices.side_effect = error
+
+    await setup_integration(hass, mock_config_entry)
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.error_reason_translation_key == translation_key
+    attempts = devices.get_devices.call_count
+
+    # The default setup retry backoff tops out at 10 minutes; no new attempt
+    # may happen before the requested delay has passed.
+    freezer.tick(retry_after - timedelta(minutes=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert devices.get_devices.call_count == attempts
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+    freezer.tick(timedelta(minutes=2))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert devices.get_devices.call_count > attempts
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 @pytest.mark.parametrize("device_fixture", ["da_ac_rac_000001"])

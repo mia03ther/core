@@ -24,6 +24,7 @@ from pysmartthings import (
     SmartThingsError,
     SmartThingsForbiddenError,
     SmartThingsQuotaExceededError,
+    SmartThingsRateLimitError,
     SmartThingsSinkError,
     Status,
     Subscription,
@@ -85,6 +86,16 @@ _LOGGER = logging.getLogger(__name__)
 
 TOKEN_CHECK_INTERVAL = timedelta(minutes=1)
 
+# A quota error (402) means the API plan has no usage left; it will not clear
+# within minutes, and every setup retry spends more API calls against the
+# exhausted quota. Back off for hours instead of the default retry cadence
+# (which tops out at 10 minutes); users can still reload manually at any time
+# after upgrading their plan.
+QUOTA_EXCEEDED_RETRY_AFTER = timedelta(hours=6)
+# A rate limit error (429) is transient, but retrying on the default cadence
+# can keep the client rate limited, so wait a bit longer than that cadence.
+RATE_LIMIT_RETRY_AFTER = timedelta(minutes=15)
+
 
 def format_zigbee_address(address: str) -> str:
     """Format a zigbee address to be more readable."""
@@ -142,6 +153,16 @@ def _quota_exceeded_not_ready() -> ConfigEntryNotReady:
         translation_domain=DOMAIN,
         translation_key="quota_exceeded",
         translation_placeholders={"manage_plans_url": MANAGE_PLANS_URL},
+        retry_after=QUOTA_EXCEEDED_RETRY_AFTER.total_seconds(),
+    )
+
+
+def _rate_limited_not_ready() -> ConfigEntryNotReady:
+    """Build a retryable setup error explaining the rate limit problem."""
+    return ConfigEntryNotReady(
+        translation_domain=DOMAIN,
+        translation_key="rate_limited",
+        retry_after=RATE_LIMIT_RETRY_AFTER.total_seconds(),
     )
 
 
@@ -190,6 +211,8 @@ async def _async_fetch_devices(
         ) from err
     except SmartThingsQuotaExceededError as err:
         raise _quota_exceeded_not_ready() from err
+    except SmartThingsRateLimitError as err:
+        raise _rate_limited_not_ready() from err
     except SmartThingsForbiddenError as err:
         raise ConfigEntryAuthFailed(
             translation_domain=DOMAIN, translation_key="entitlement_required"
@@ -213,6 +236,8 @@ async def _async_replace_subscription(
             ) from err
         except SmartThingsQuotaExceededError as err:
             raise _quota_exceeded_not_ready() from err
+        except SmartThingsRateLimitError as err:
+            raise _rate_limited_not_ready() from err
         except SmartThingsAuthenticationFailedError as err:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="authentication_failed"
@@ -229,6 +254,8 @@ async def _async_replace_subscription(
         )
     except SmartThingsQuotaExceededError as err:
         raise _quota_exceeded_not_ready() from err
+    except SmartThingsRateLimitError as err:
+        raise _rate_limited_not_ready() from err
     except (SmartThingsConnectionError, SmartThingsSinkError) as err:
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
