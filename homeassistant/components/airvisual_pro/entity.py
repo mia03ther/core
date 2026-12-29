@@ -26,17 +26,16 @@ class AirVisualProEntity(CoordinatorEntity[AirVisualProCoordinator]):
     @override
     def device_info(self) -> DeviceInfo:
         """Return device registry information for this entity."""
-        return DeviceInfo(
+        status = self.coordinator.data["status"]
+        device_info = DeviceInfo(
             identifiers={(DOMAIN, self.coordinator.data["serial_number"])},
-            connections={
-                (
-                    CONNECTION_NETWORK_MAC,
-                    self.coordinator.data["status"]["mac_address"],
-                )
-            },
             manufacturer="AirVisual",
-            model=str(self.coordinator.data["status"]["model"]),
+            model=str(status["model"]),
             name=self.coordinator.data["settings"]["node_name"],
-            hw_version=self.coordinator.data["status"]["system_version"],
-            sw_version=self.coordinator.data["status"]["app_version"],
+            hw_version=status["system_version"],
+            sw_version=status["app_version"],
         )
+        # The original AirVisual Node does not report a MAC address.
+        if mac_address := status.get("mac_address"):
+            device_info["connections"] = {(CONNECTION_NETWORK_MAC, mac_address)}
+        return device_info
