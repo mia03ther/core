@@ -589,38 +589,39 @@ class MatterClimate(MatterEntity, ClimateEntity, RestoreEntity):
             await self.async_set_hvac_mode(target_hvac_mode)
         current_mode = target_hvac_mode or self.hvac_mode
 
+        # Always write the requested setpoint, even if it matches the
+        # currently reported value: while an earlier write is still in
+        # progress the reported value is stale, so skipping the write
+        # would silently drop a request to return to that value.
         if target_temperature is not None:
             # single setpoint control
-            if self.native_target_temperature != target_temperature:
-                if self._uses_cooling_setpoint(current_mode):
-                    matter_attribute = (
-                        clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
-                    )
-                else:
-                    matter_attribute = (
-                        clusters.Thermostat.Attributes.OccupiedHeatingSetpoint
-                    )
-                await self.write_attribute(
-                    value=round(target_temperature * TEMPERATURE_SCALING_FACTOR),
-                    matter_attribute=matter_attribute,
+            if self._uses_cooling_setpoint(current_mode):
+                matter_attribute = (
+                    clusters.Thermostat.Attributes.OccupiedCoolingSetpoint
                 )
+            else:
+                matter_attribute = (
+                    clusters.Thermostat.Attributes.OccupiedHeatingSetpoint
+                )
+            await self.write_attribute(
+                value=round(target_temperature * TEMPERATURE_SCALING_FACTOR),
+                matter_attribute=matter_attribute,
+            )
             return
 
         if target_temperature_low is not None:
             # multi setpoint control - low setpoint (heat)
-            if self.native_target_temperature_low != target_temperature_low:
-                await self.write_attribute(
-                    value=round(target_temperature_low * TEMPERATURE_SCALING_FACTOR),
-                    matter_attribute=clusters.Thermostat.Attributes.OccupiedHeatingSetpoint,
-                )
+            await self.write_attribute(
+                value=round(target_temperature_low * TEMPERATURE_SCALING_FACTOR),
+                matter_attribute=clusters.Thermostat.Attributes.OccupiedHeatingSetpoint,
+            )
 
         if target_temperature_high is not None:
             # multi setpoint control - high setpoint (cool)
-            if self.native_target_temperature_high != target_temperature_high:
-                await self.write_attribute(
-                    value=round(target_temperature_high * TEMPERATURE_SCALING_FACTOR),
-                    matter_attribute=clusters.Thermostat.Attributes.OccupiedCoolingSetpoint,
-                )
+            await self.write_attribute(
+                value=round(target_temperature_high * TEMPERATURE_SCALING_FACTOR),
+                matter_attribute=clusters.Thermostat.Attributes.OccupiedCoolingSetpoint,
+            )
 
     @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:

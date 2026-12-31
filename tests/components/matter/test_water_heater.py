@@ -96,6 +96,27 @@ async def test_water_heater_set_temperature(
     )
     matter_client.write_attribute.reset_mock()
 
+    # the command is still executed when the temperature is the same, as
+    # the reported value may be stale while an earlier write is in progress
+    set_node_attribute(matter_node, 2, 513, 18, 5200)
+    await trigger_subscription_callback(hass, matter_client)
+    await hass.services.async_call(
+        "water_heater",
+        "set_temperature",
+        {
+            "entity_id": "water_heater.water_heater",
+            "temperature": 52,
+        },
+        blocking=True,
+    )
+    assert matter_client.write_attribute.call_count == 1
+    assert matter_client.write_attribute.call_args == call(
+        node_id=matter_node.node_id,
+        attribute_path="2/513/18",
+        value=5200,
+    )
+    matter_client.write_attribute.reset_mock()
+
 
 @pytest.mark.parametrize("node_fixture", ["silabs_water_heater"])
 @pytest.mark.parametrize(

@@ -110,10 +110,9 @@ class MatterWaterHeater(MatterEntity, WaterHeaterEntity):
         target_temperature: float | None = kwargs.get(
             WaterHeaterServiceArgument.TEMPERATURE
         )
-        if (
-            target_temperature is not None
-            and self.native_target_temperature != target_temperature
-        ):
+        # Always write, even if the requested value matches the reported
+        # one, which may be stale while an earlier write is in progress.
+        if target_temperature is not None:
             matter_attribute = clusters.Thermostat.Attributes.OccupiedHeatingSetpoint
             await self.write_attribute(
                 value=round(target_temperature * TEMPERATURE_SCALING_FACTOR),
