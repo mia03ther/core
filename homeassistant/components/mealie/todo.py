@@ -366,6 +366,9 @@ class MealieShoppingListTodoListEntity(MealieEntity, TodoListEntity):
         list_items.insert(dst_idx, src_item)
 
         for position, item in enumerate(list_items):
+            if item.position == position:
+                # The item did not move, so there is no need to save it.
+                continue
             mutate_shopping_item = MutateShoppingItem()
             mutate_shopping_item.list_id = item.list_id
             mutate_shopping_item.item_id = item.item_id
